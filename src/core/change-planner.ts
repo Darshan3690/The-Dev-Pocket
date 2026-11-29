@@ -74,6 +74,47 @@ export interface PlanCheckOptions {
   fast?: boolean;
   baseBranch?: string;
   headBranch?: string;
+  globs?: string[];
+}
+
+function globToRegex(glob: string): RegExp {
+  const normalized = glob.replace(/\\/g, "/");
+  const regexStr = normalized
+    .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+    .replace(/\*\*/g, "{{GLOBSTAR}}")
+    .replace(/\*/g, "[^/]*")
+    .replace(/\?/g, "[^/]")
+    .replace(/\{\{GLOBSTAR\}\}/g, ".*");
+  return new RegExp(`^${regexStr}$`);
+}
+
+export function filterFilesByGlobs(files: string[], globs?: string[]): string[] {
+  if (!globs || globs.length === 0) return files;
+  const matchers = globs.map(globToRegex);
+  return files.filter((f) => {
+    const norm = f.replace(/\\/g, "/");
+    return matchers.some((m) => m.test(norm));
+  });
+}
+
+export function detectMonorepoWorkspaces(repoRoot: string): string[] {
+  const workspaces: string[] = [];
+  if (fs.existsSync(path.join(repoRoot, "pnpm-workspace.yaml"))) {
+    workspaces.push("pnpm-workspace.yaml");
+  }
+  if (fs.existsSync(path.join(repoRoot, "lerna.json"))) {
+    workspaces.push("lerna.json");
+  }
+  const pkgPath = path.join(repoRoot, "package.json");
+  if (fs.existsSync(pkgPath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+      if (pkg.workspaces) workspaces.push("package.json#workspaces");
+    } catch {
+      // ignore
+    }
+  }
+  return workspaces;
 }
 
 export async function planChecks(repoRoot: string, options: PlanCheckOptions = {}): Promise<CheckPlan> {
@@ -103,6 +144,10 @@ export async function planChecks(repoRoot: string, options: PlanCheckOptions = {
   if (changedFiles.length === 0) {
     const status = await git.status();
     changedFiles = [...new Set([...status.modified, ...status.created, ...status.not_added])];
+  }
+
+  if (options.globs && options.globs.length > 0) {
+    changedFiles = filterFilesByGlobs(changedFiles, options.globs);
   }
 
   const categories = changedFiles.map((f) => categorizeFile(f));
@@ -266,6 +311,29 @@ export async function planChecks(repoRoot: string, options: PlanCheckOptions = {
     pythonFiles.some((f) => f.includes("test"));
 
   const hasCargo = fs.existsSync(path.join(repoRoot, "Cargo.toml"));
+  const hasGoMod = fs.existsSync(path.join(repoRoot, "go.mod"));
+  const goFiles = changedFiles.filter((f) => /\.go$/i.test(f));
+
+  if ((hasGoMod || goFiles.length > 0) && (shouldRunAll || categories.includes("SOURCE_CODE") || categories.includes("TEST_FILES"))) {
+    if (hasBinary("go")) {
+      queue.push({
+        id: "go-test",
+        command: "go vet ./... && go test ./...",
+        category: "TEST",
+        estimatedMs: 20000,
+        relatedFiles: goFiles,
+      });
+    } else {
+      const gap: VerificationGap = {
+        tool: "go",
+        category: "TEST",
+        reason: "Go module or .go files detected but go executable is not installed locally.",
+        containerFallback: "docker run --rm -v ${PWD}:/app -w /app golang:1.22-alpine go test ./...",
+      };
+      skippedGaps.push(gap);
+      skipReasons.push(`[UNVERIFIED GAP] ${gap.reason}`);
+    }
+  }
 
   if (hasVitest && (shouldRunAll || categories.includes("TEST_FILES") || categories.includes("SOURCE_CODE"))) {
     queue.push({

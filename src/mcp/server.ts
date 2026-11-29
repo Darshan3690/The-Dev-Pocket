@@ -39,8 +39,24 @@ export function createMcpServer(): Server {
         },
       },
       {
+        name: "vibeci_preflight",
+        description: "Run VibeCI preflight checks: CI twin generation + cross-platform casing guard",
+        inputSchema: {
+          type: "object",
+          properties: {},
+        },
+      },
+      {
         name: "verify_repair",
         description: "Run anti-cheat diff safety audit on current git diff",
+        inputSchema: {
+          type: "object",
+          properties: {},
+        },
+      },
+      {
+        name: "vibeci_audit_diff",
+        description: "Audit current git diff for anti-cheat suppressions or weakened test assertions",
         inputSchema: {
           type: "object",
           properties: {},
@@ -59,7 +75,7 @@ export function createMcpServer(): Server {
       };
     }
 
-    if (name === "run_preflight") {
+    if (name === "run_preflight" || name === "vibeci_preflight") {
       const twin = await buildCITwin(process.cwd());
       const critical = twin.gaps.filter((g: any) => g.severity === "CRITICAL");
       return {
@@ -68,6 +84,7 @@ export function createMcpServer(): Server {
             type: "text",
             text: JSON.stringify(
               {
+                provider: twin.remoteCI.provider,
                 gaps: twin.gaps.length,
                 critical: critical.length,
                 readinessScore: twin.readinessScore,
@@ -81,7 +98,7 @@ export function createMcpServer(): Server {
       };
     }
 
-    if (name === "verify_repair") {
+    if (name === "verify_repair" || name === "vibeci_audit_diff") {
       const result = await auditRepairDiff(process.cwd());
       return {
         content: [{ type: "text", text: JSON.stringify(result, null, 2) }],

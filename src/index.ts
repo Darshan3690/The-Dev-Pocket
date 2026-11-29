@@ -11,6 +11,7 @@ import repairCmd from "./cli/commands/repair.js";
 import mcpCmd from "./cli/commands/mcp.js";
 import analyzePrCmd from "./cli/commands/analyze-pr.js";
 import initCmd from "./cli/commands/init.js";
+import detectCiCmd from "./cli/commands/detect-ci.js";
 
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
@@ -69,11 +70,14 @@ program
   .description("Run Anti-Cheat Git Diff Audit to verify AI agent repairs or PR diffs")
   .option("-b, --base <baseRef>", "Compare against base git reference (e.g. origin/main, main)")
   .option("-h, --head <headRef>", "Compare head git reference (defaults to HEAD)", "HEAD")
-  .action(async (opts: { base?: string; head?: string }) => {
+  .option("--audit", "Also run npm audit --json to flag high/critical dependency vulnerabilities")
+  .action(async (opts: { base?: string; head?: string; audit?: boolean }) => {
     const result = await auditRepairDiff(process.cwd(), {
       baseBranch: opts.base,
       headBranch: opts.head,
     });
+    let hasFailure = !result.passed;
+
     if (result.passed) {
       console.log(chalk.green.bold("✓ VibeCI Safety Audit PASSED: 0 suppressed rules, 0 weakened assertions."));
     } else {
@@ -81,6 +85,43 @@ program
       for (const v of result.violations) {
         console.log(chalk.red(`  • ${v}`));
       }
+    }
+
+    if (opts.audit) {
+      const { execSync } = await import("node:child_process");
+      try {
+        const raw = execSync("npm audit --json", { cwd: process.cwd(), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+        const parsed = JSON.parse(raw);
+        const vulns = parsed?.metadata?.vulnerabilities || {};
+        const high = Number(vulns.high || 0);
+        const critical = Number(vulns.critical || 0);
+        if (high > 0 || critical > 0) {
+          console.log(chalk.red.bold(`❌ Security Audit FAILED: ${critical} critical, ${high} high severity vulnerabilities.`));
+          hasFailure = true;
+        } else {
+          console.log(chalk.green("✓ Security Audit PASSED: 0 high/critical npm vulnerabilities."));
+        }
+      } catch (err: any) {
+        if (err?.stdout) {
+          try {
+            const parsed = JSON.parse(err.stdout.toString());
+            const vulns = parsed?.metadata?.vulnerabilities || {};
+            const high = Number(vulns.high || 0);
+            const critical = Number(vulns.critical || 0);
+            if (high > 0 || critical > 0) {
+              console.log(chalk.red.bold(`❌ Security Audit FAILED: ${critical} critical, ${high} high severity vulnerabilities.`));
+              hasFailure = true;
+            }
+          } catch {
+            console.log(chalk.yellow("⚠ npm audit returned non-JSON output; skipping."));
+          }
+        } else {
+          console.log(chalk.yellow("⚠ Could not run npm audit (offline or missing lockfile)."));
+        }
+      }
+    }
+
+    if (hasFailure) {
       process.exit(1);
     }
   });
@@ -92,5 +133,6 @@ program.addCommand(repairCmd);
 program.addCommand(mcpCmd);
 program.addCommand(analyzePrCmd);
 program.addCommand(initCmd);
+program.addCommand(detectCiCmd);
 
 program.parse();

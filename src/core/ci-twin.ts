@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { simpleGit } from "simple-git";
 import { parseGitHubWorkflows } from "./workflow-parser.js";
-import type { CITwin, EnvironmentGap } from "../schemas/ci-twin.schema.js";
+import { detectCI } from "../runners/detect-ci.js";
+import { parseGitLabWorkflow } from "../runners/gitlab-ci.js";
+import { parseAzureWorkflow } from "../runners/azure-ci.js";
+import { parseCircleCIWorkflow } from "../runners/circleci-ci.js";
+import type { CIJob, CITwin, EnvironmentGap } from "../schemas/ci-twin.schema.js";
 
 function detectPackageManager(repoRoot: string): CITwin["local"]["packageManager"] {
   if (fs.existsSync(path.join(repoRoot, "pnpm-lock.yaml"))) return "pnpm";
@@ -36,7 +40,18 @@ function checkExactCaseOnDisk(baseDir: string, importPath: string): { valid: boo
 }
 
 export async function buildCITwin(repoRoot: string): Promise<CITwin> {
-  const jobs = await parseGitHubWorkflows(repoRoot);
+  const detectedProvider = detectCI(repoRoot);
+  let jobs: CIJob[] = [];
+  if (detectedProvider === "github-actions") {
+    jobs = await parseGitHubWorkflows(repoRoot);
+  } else if (detectedProvider === "gitlab-ci") {
+    jobs = parseGitLabWorkflow(repoRoot);
+  } else if (detectedProvider === "azure-pipelines") {
+    jobs = parseAzureWorkflow(repoRoot);
+  } else if (detectedProvider === "circleci") {
+    jobs = parseCircleCIWorkflow(repoRoot);
+  }
+  const provider = detectedProvider ?? "none";
   const localOS = process.platform;
   const localNode = process.version.replace(/^v/, "");
   const packageManager = detectPackageManager(repoRoot);
@@ -113,7 +128,7 @@ export async function buildCITwin(repoRoot: string): Promise<CITwin> {
 
   score = Math.max(0, score);
 
-  return {
+  const twin: CITwin = {
     generatedAt: new Date().toISOString(),
     repository: path.basename(repoRoot),
     local: {
@@ -122,10 +137,22 @@ export async function buildCITwin(repoRoot: string): Promise<CITwin> {
       packageManager,
     },
     remoteCI: {
-      provider: "github-actions",
+      provider,
       jobs,
     },
     gaps,
     readinessScore: score,
   };
+
+  try {
+    const vibeciDir = path.join(repoRoot, ".vibeci");
+    if (!fs.existsSync(vibeciDir)) {
+      fs.mkdirSync(vibeciDir, { recursive: true });
+    }
+    fs.writeFileSync(path.join(vibeciDir, "ci-twin.json"), JSON.stringify(twin, null, 2), "utf8");
+  } catch {
+    // Non-fatal if repoRoot is read-only
+  }
+
+  return twin;
 }

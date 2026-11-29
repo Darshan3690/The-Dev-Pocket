@@ -14,6 +14,7 @@ const command = new Command("check")
   .option("--all", "Run all CI jobs regardless of git diff")
   .option("--fast", "Skip slow build and test suites, run fast static checks only")
   .option("--base <branch>", "Base branch for comparison (e.g. origin/main)")
+  .option("--filter <globs...>", "Filter touched files by glob patterns (useful for monorepos)")
   .option("--pr-template", "Validate local git commit/PR description against .github/PULL_REQUEST_TEMPLATE.md")
   .option("--pr-metadata", "Alias for --pr-template: validate PR metadata guardrail before pushing")
   .action(async (opts) => {
@@ -53,6 +54,7 @@ const command = new Command("check")
       all: opts.all,
       fast: opts.fast,
       baseBranch: opts.base,
+      globs: opts.filter,
     });
 
     if (plan.skipReasons.length > 0) {

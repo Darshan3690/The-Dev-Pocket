@@ -38,7 +38,7 @@ export const CITwinSchema = z.object({
     packageManager: z.enum(["pnpm", "npm", "yarn", "bun", "pip", "uv", "poetry", "unknown"]),
   }),
   remoteCI: z.object({
-    provider: z.literal("github-actions"),
+    provider: z.enum(["github-actions", "gitlab-ci", "azure-pipelines", "circleci", "none"]),
     jobs: z.array(CIJobSchema),
   }),
   gaps: z.array(EnvironmentGapSchema),

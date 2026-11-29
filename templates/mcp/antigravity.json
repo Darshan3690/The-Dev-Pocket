@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "vibeci": {
+      "command": "npx",
+      "args": ["-y", "vibeci", "mcp"],
+      "env": {
+        "VIBECI_STRICT": "false"
+      }
+    }
+  }
+}

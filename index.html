@@ -99,7 +99,7 @@
         </div>
         <div class="flex items-center gap-2">
           <span class="font-bold text-lg tracking-tight text-ink-900">VibeCI</span>
-          <span class="text-xs font-mono font-medium px-1.5 py-0.5 rounded bg-ink-100 text-ink-700 border border-ink-200">v0.1.0</span>
+          <span class="text-xs font-mono font-medium px-1.5 py-0.5 rounded bg-ink-100 text-ink-700 border border-ink-200">v0.1.2</span>
         </div>
       </a>
 
@@ -447,9 +447,9 @@
         </div>
         <!-- Mini Visual -->
         <div class="bg-terminal-bg rounded-lg p-3 text-xs font-mono text-ink-300 border border-terminal-border">
-          <div class="text-ink-500">// .vibeci/ci-twin.json</div>
-          <div class="text-brand-indigo">runs-on: <span class="text-white">ubuntu-latest</span></div>
-          <div class="text-brand-emerald">node-version: <span class="text-white">20.x</span></div>
+          <div class="text-ink-500">// .vibeci/ci-twin.json (GitHub, GitLab, Azure, CircleCI)</div>
+          <div class="text-brand-indigo">provider: <span class="text-white">github-actions | gitlab-ci | azure</span></div>
+          <div class="text-brand-emerald">runs-on: <span class="text-white">ubuntu-latest | node 20.x</span></div>
           <div class="text-ink-400">jobs: <span class="text-amber-400">["lint", "typecheck", "test"]</span></div>
         </div>
       </div>
@@ -500,7 +500,7 @@
           </div>
           <h3 class="text-lg font-bold text-ink-900 mb-2">Change-Aware Check Queue</h3>
           <p class="text-sm text-ink-500 mb-4">
-            Only runs checks relevant to touched files. Fast static gates first; full end-to-end integration suites last.
+            Only runs checks relevant to touched files across Node, Python, Go, Rust, and C++ with monorepo <code class="text-xs bg-ink-100 px-1 py-0.5 rounded">--filter</code> globs.
           </p>
         </div>
         <!-- Mini Visual -->

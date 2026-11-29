@@ -18,6 +18,7 @@ const SAFE_COMMANDS = [
   "mypy",
   "cargo check",
   "go test",
+  "go vet",
   "npm test",
   "pnpm test",
   "npm run typecheck",

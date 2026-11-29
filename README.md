@@ -28,16 +28,20 @@
 Any developer worldwide can run it immediately without installation:
 
 ```bash
-# Preflight checks (casing & CI gap analysis)
+# Preflight checks (Multi-CI twin + casing & gap analysis)
 npx vibeci preflight
 
-# Anti-cheat diff verify (local working tree or PR diff)
-npx vibeci verify
-npx vibeci verify --base origin/main
+# Detect CI system (GitHub Actions, GitLab CI, Azure Pipelines, CircleCI)
+npx vibeci detect-ci
 
-# Change-aware checks (supports Node, Python, Rust, CMake, C/C++)
+# Anti-cheat diff verify (+ optional npm vulnerability audit)
+npx vibeci verify
+npx vibeci verify --base origin/main --audit
+
+# Change-aware checks (Node, Python, Go, Rust, CMake, C/C++ + monorepo globs)
 npx vibeci check
-npx vibeci check --base origin/main --allow-build
+npx vibeci check --fast
+npx vibeci check --filter "packages/api/**" --allow-build
 
 # PR Template & Metadata Guardrail
 npx vibeci check --pr-template
@@ -126,9 +130,19 @@ VibeCI includes a native Model Context Protocol (MCP) server so Cursor, Claude C
 ```
 
 Available MCP Tools:
-- `get_ci_twin`: Get full environment disparity report.
-- `run_preflight`: Run case-sensitivity and environment checks.
-- `verify_repair`: Audit git diff for anti-cheat violations.
+- `vibeci_preflight` / `run_preflight`: Run case-sensitivity and environment checks.
+- `vibeci_audit_diff` / `verify_repair`: Audit git diff for anti-cheat violations.
+- `get_ci_twin`: Get full environment disparity report (`.vibeci/ci-twin.json`).
+
+Ready-to-copy configs: [`.cursor/mcp.json`](.cursor/mcp.json) and [`templates/mcp/antigravity.json`](templates/mcp/antigravity.json).
+
+---
+
+## 📚 Documentation & Plugins
+
+- [Quick Start for Any Project](docs/quick-start.md)
+- [Plugin Specification](PLUGIN.md)
+- [Contributing Guide](CONTRIBUTING.md)
 
 ---
 
