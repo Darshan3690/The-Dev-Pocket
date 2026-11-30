@@ -9,15 +9,46 @@ import { FailureHistory } from "../../intelligence/history.js";
 import fs from "node:fs";
 import path from "node:path";
 
-export function applyShuffleFlag(command: string): string {
+export function parseFlakeRuns(raw?: string): number {
+  if (raw === undefined) return 1;
+  const trimmed = raw.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(`Invalid --flake-runs value "${raw}": must be a positive integer.`);
+  }
+  const n = Number(trimmed);
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new Error(`Invalid --flake-runs value "${raw}": must be a positive safe integer.`);
+  }
+  return n;
+}
+
+function isVitestPackageScript(repoRoot: string): boolean {
+  try {
+    const pkgPath = path.join(repoRoot, "package.json");
+    if (!fs.existsSync(pkgPath)) return false;
+    const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+    return typeof pkg?.scripts?.test === "string" && /\bvitest\b/.test(pkg.scripts.test);
+  } catch {
+    return false;
+  }
+}
+
+export function applyShuffleFlag(command: string, repoRoot: string = process.cwd()): string {
   if (command === "npm test" || command === "pnpm test") {
-    return `${command} -- --sequence.shuffle`;
+    return isVitestPackageScript(repoRoot) ? `${command} -- --sequence.shuffle` : command;
   }
   if (command.includes("vitest run")) {
     return `${command} --sequence.shuffle`;
   }
   if (command.includes("go test")) {
     return command.replace(/\bgo test\b/, "go test -shuffle=on");
+  }
+  return command;
+}
+
+export function applyNoCacheForFlakeRuns(command: string): string {
+  if (/\bgo test\b/.test(command) && !/-count=/.test(command)) {
+    return command.replace(/\bgo test\b/, "go test -count=1");
   }
   return command;
 }
@@ -29,11 +60,18 @@ const command = new Command("check")
   .option("--fast", "Skip slow build and test suites, run fast static checks only")
   .option("--base <branch>", "Base branch for comparison (e.g. origin/main)")
   .option("--filter <globs...>", "Filter touched files by glob patterns (useful for monorepos)")
-  .option("--flake-runs <count>", "Re-run test suites N times to detect flaky tests", "1")
+  .option("--flake-runs <count>", "Re-run test suites N times to detect flaky tests")
   .option("--shuffle", "Run supported test suites with randomized order (vitest, go test)")
   .option("--pr-template", "Validate local git commit/PR description against .github/PULL_REQUEST_TEMPLATE.md")
   .option("--pr-metadata", "Alias for --pr-template: validate PR metadata guardrail before pushing")
   .action(async (opts) => {
+    let flakeRuns: number;
+    try {
+      flakeRuns = parseFlakeRuns(opts.flakeRuns);
+    } catch (err: any) {
+      command.error(err.message);
+      return;
+    }
     // 1. PR Template Guardrail Validation if requested
     if (opts.prTemplate || opts.prMetadata) {
       console.log(chalk.cyan("\n╭────────────────────────────────────────────────────╮"));
@@ -94,7 +132,6 @@ const command = new Command("check")
     }
 
     spinner.text = `Running ${plan.queue.length} check(s)...`;
-    const flakeRuns = Math.max(1, parseInt(opts.flakeRuns, 10) || 1);
     const history = new FailureHistory(process.cwd());
     const results: Array<{
       id: string;
@@ -141,23 +178,30 @@ const command = new Command("check")
           };
         }
       } else if (runsForItem > 1) {
+        const flakeCmd = applyNoCacheForFlakeRuns(cmdToRun);
         let passCount = 0;
         let failCount = 0;
         let totalMs = 0;
         let lastRes: any;
+        let firstFailedRes: any = null;
         for (let r = 0; r < runsForItem; r++) {
           spinner.text = `Running ${item.id} (flake check ${r + 1}/${runsForItem})...`;
-          lastRes = await runCheck(item.id, cmdToRun, opts.allowBuild);
+          lastRes = await runCheck(item.id, flakeCmd, opts.allowBuild);
           totalMs += lastRes.durationMs;
-          if (lastRes.exitCode === 0) passCount++;
-          else failCount++;
+          if (lastRes.exitCode === 0) {
+            passCount++;
+          } else {
+            failCount++;
+            if (!firstFailedRes) firstFailedRes = lastRes;
+          }
         }
         const isFlaky = passCount > 0 && failCount > 0;
         if (isFlaky) {
           history.record(`FLAKE-${item.id}`, `Flaky suite (${failCount}/${runsForItem} failed)`);
         }
+        const diagRes = firstFailedRes ?? lastRes;
         result = {
-          ...lastRes,
+          ...diagRes,
           durationMs: totalMs,
           exitCode: failCount > 0 ? 1 : 0,
           flaky: isFlaky,
