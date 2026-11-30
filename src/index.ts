@@ -87,6 +87,13 @@ program
       }
     }
 
+    if (result.warnings && result.warnings.length > 0) {
+      console.log(chalk.yellow(`\n⚠ ${result.warnings.length} Flake Risk Warning(s):`));
+      for (const w of result.warnings) {
+        console.log(chalk.yellow(`  • ${w}`));
+      }
+    }
+
     if (opts.audit) {
       const { execSync } = await import("node:child_process");
       try {

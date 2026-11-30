@@ -10,8 +10,9 @@
 # Detect CI provider & generate local .vibeci/ci-twin.json
 npx vibeci preflight
 
-# Run change-aware checks (fast static mode or full suite)
+# Run change-aware checks (fast static mode, flake detection, or full suite)
 npx vibeci check --fast
+npx vibeci check --flake-runs 3 --shuffle
 npx vibeci check --allow-build
 
 # Filter monorepo packages with globs

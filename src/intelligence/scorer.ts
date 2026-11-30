@@ -11,7 +11,8 @@ export function calculateReadinessScore(
   hasLockfileDrift: boolean,
   hasOsRuntimeMismatch: boolean,
   hasCriticalGap: boolean,
-  skippedGapsCount: number = 0
+  skippedGapsCount: number = 0,
+  flakyChecksCount: number = 0
 ): ReadinessScore {
   const deductions: Array<{ reason: string; points: number }> = [];
   let score = 100;
@@ -43,6 +44,15 @@ export function calculateReadinessScore(
     deductions.push({
       reason: `${skippedGapsCount} unverified / missing toolchain gap(s)`,
       points: gapDeduction,
+    });
+  }
+
+  if (flakyChecksCount > 0) {
+    const flakeDeduction = flakyChecksCount * 20;
+    score -= flakeDeduction;
+    deductions.push({
+      reason: `${flakyChecksCount} flaky test suite(s) detected`,
+      points: flakeDeduction,
     });
   }
 

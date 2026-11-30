@@ -38,9 +38,10 @@ npx vibeci detect-ci
 npx vibeci verify
 npx vibeci verify --base origin/main --audit
 
-# Change-aware checks (Node, Python, Go, Rust, CMake, C/C++ + monorepo globs)
+# Change-aware checks (Node, Python, Go, Rust, CMake, C/C++ + monorepo globs + flake detection)
 npx vibeci check
 npx vibeci check --fast
+npx vibeci check --flake-runs 3 --shuffle
 npx vibeci check --filter "packages/api/**" --allow-build
 
 # PR Template & Metadata Guardrail
