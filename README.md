@@ -12,7 +12,7 @@
 
 *Catch Windows-to-Linux casing traps, runtime drift, missing local toolchains, and lazy AI test-cheats locally in seconds—before your pull request breaks GitHub Actions.*
 
-[**Live Demo**](https://the-dev-pocket.vercel.app) • [**npm Package**](https://www.npmjs.com/package/vibeci) • [**Report Bug**](https://github.com/Darshan3690/The-Dev-Pocket/issues) • [**Contributing**](CONTRIBUTING.md)
+[**Live Demo**](https://vibeci.vercel.app) • [**npm Package**](https://www.npmjs.com/package/vibeci) • [**Report Bug**](https://github.com/Darshan3690/The-Dev-Pocket/issues) • [**Contributing**](CONTRIBUTING.md)
 
 ---
 
