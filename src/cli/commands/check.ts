@@ -5,8 +5,22 @@ import { planChecks } from "../../core/change-planner.js";
 import { runCheck } from "../../runners/local-runner.js";
 import { validatePrTemplate } from "../../core/pr-template-validator.js";
 import { calculateReadinessScore } from "../../intelligence/scorer.js";
+import { FailureHistory } from "../../intelligence/history.js";
 import fs from "node:fs";
 import path from "node:path";
+
+export function applyShuffleFlag(command: string): string {
+  if (command === "npm test" || command === "pnpm test") {
+    return `${command} -- --sequence.shuffle`;
+  }
+  if (command.includes("vitest run")) {
+    return `${command} --sequence.shuffle`;
+  }
+  if (command.includes("go test")) {
+    return command.replace(/\bgo test\b/, "go test -shuffle=on");
+  }
+  return command;
+}
 
 const command = new Command("check")
   .description("Execute change-aware checks with safety guards")
@@ -15,6 +29,8 @@ const command = new Command("check")
   .option("--fast", "Skip slow build and test suites, run fast static checks only")
   .option("--base <branch>", "Base branch for comparison (e.g. origin/main)")
   .option("--filter <globs...>", "Filter touched files by glob patterns (useful for monorepos)")
+  .option("--flake-runs <count>", "Re-run test suites N times to detect flaky tests", "1")
+  .option("--shuffle", "Run supported test suites with randomized order (vitest, go test)")
   .option("--pr-template", "Validate local git commit/PR description against .github/PULL_REQUEST_TEMPLATE.md")
   .option("--pr-metadata", "Alias for --pr-template: validate PR metadata guardrail before pushing")
   .action(async (opts) => {
@@ -78,11 +94,26 @@ const command = new Command("check")
     }
 
     spinner.text = `Running ${plan.queue.length} check(s)...`;
-    const results: any[] = [];
+    const flakeRuns = Math.max(1, parseInt(opts.flakeRuns, 10) || 1);
+    const history = new FailureHistory(process.cwd());
+    const results: Array<{
+      id: string;
+      command: string;
+      exitCode: number;
+      durationMs: number;
+      stdout: string;
+      stderr: string;
+      redacted: boolean;
+      flaky?: boolean;
+      flakeRate?: string;
+    }> = [];
 
     for (const item of plan.queue) {
       spinner.text = `Running ${item.id}...`;
-      let result: { id: string; command: string; exitCode: number; durationMs: number; stdout: string; stderr: string; redacted: boolean };
+      const cmdToRun = opts.shuffle && item.category === "TEST" ? applyShuffleFlag(item.command) : item.command;
+      const runsForItem = item.category === "TEST" ? flakeRuns : 1;
+
+      let result: any;
       if (item.id === "static-casing") {
         const start = Date.now();
         try {
@@ -91,7 +122,7 @@ const command = new Command("check")
           const critical = twin.gaps.filter((g) => g.severity === "CRITICAL");
           result = {
             id: item.id,
-            command: item.command,
+            command: cmdToRun,
             exitCode: critical.length > 0 ? 1 : 0,
             durationMs: Date.now() - start,
             stdout: `Readiness ${twin.readinessScore}/100`,
@@ -101,7 +132,7 @@ const command = new Command("check")
         } catch (err: any) {
           result = {
             id: item.id,
-            command: item.command,
+            command: cmdToRun,
             exitCode: 1,
             durationMs: Date.now() - start,
             stdout: "",
@@ -109,13 +140,41 @@ const command = new Command("check")
             redacted: false,
           };
         }
+      } else if (runsForItem > 1) {
+        let passCount = 0;
+        let failCount = 0;
+        let totalMs = 0;
+        let lastRes: any;
+        for (let r = 0; r < runsForItem; r++) {
+          spinner.text = `Running ${item.id} (flake check ${r + 1}/${runsForItem})...`;
+          lastRes = await runCheck(item.id, cmdToRun, opts.allowBuild);
+          totalMs += lastRes.durationMs;
+          if (lastRes.exitCode === 0) passCount++;
+          else failCount++;
+        }
+        const isFlaky = passCount > 0 && failCount > 0;
+        if (isFlaky) {
+          history.record(`FLAKE-${item.id}`, `Flaky suite (${failCount}/${runsForItem} failed)`);
+        }
+        result = {
+          ...lastRes,
+          durationMs: totalMs,
+          exitCode: failCount > 0 ? 1 : 0,
+          flaky: isFlaky,
+          flakeRate: `${failCount}/${runsForItem}`,
+        };
       } else {
-        result = await runCheck(item.id, item.command, opts.allowBuild);
+        result = await runCheck(item.id, cmdToRun, opts.allowBuild);
       }
       results.push(result);
 
-      const statusIcon = result.exitCode === 0 ? chalk.green("✓") : chalk.red("✗");
-      console.log(`  ${statusIcon} ${item.id} (${result.durationMs}ms)`);
+      const statusIcon = result.flaky
+        ? chalk.yellow("⚠")
+        : result.exitCode === 0
+        ? chalk.green("✓")
+        : chalk.red("✗");
+      const flakeTag = result.flaky ? chalk.yellow(` [FLAKY ${result.flakeRate}]`) : "";
+      console.log(`  ${statusIcon} ${item.id} (${result.durationMs}ms)${flakeTag}`);
       if (result.exitCode !== 0 && result.stderr) {
         console.log(chalk.gray(`    ${result.stderr.substring(0, 200)}`));
       }
@@ -123,22 +182,24 @@ const command = new Command("check")
 
     spinner.stop();
 
-    const failed = results.filter((r) => r.exitCode !== 0);
-    const passed = results.filter((r) => r.exitCode === 0);
+    const flakySuites = results.filter((r) => r.flaky);
+    const failed = results.filter((r) => r.exitCode !== 0 && !r.flaky);
+    const passed = results.filter((r) => r.exitCode === 0 && !r.flaky);
 
-    // Calculate score taking skipped gaps into account
+    // Calculate score taking skipped gaps and flaky suites into account
     const readiness = calculateReadinessScore(
       failed.length,
       false,
       false,
       false,
-      plan.skippedGaps.length
+      plan.skippedGaps.length,
+      flakySuites.length
     );
 
     console.log(chalk.cyan("\n╭────────────────────────────────────────────────────╮"));
     console.log(chalk.cyan("│           VIBECI — Check Results                   │"));
     console.log(chalk.cyan("╰────────────────────────────────────────────────────╯"));
-    console.log(`Passed: ${passed.length} | Failed: ${failed.length} | Unverified Gaps: ${plan.skippedGaps.length}`);
+    console.log(`Passed: ${passed.length} | Failed: ${failed.length} | Flaky: ${flakySuites.length} | Unverified Gaps: ${plan.skippedGaps.length}`);
     const scoreColor = readiness.status === "READY" ? chalk.green : readiness.status === "MODERATE RISK" ? chalk.yellow : chalk.red;
     console.log(`Readiness Score: ${scoreColor.bold(`${readiness.score}/100`)} (${readiness.status})\n`);
 
@@ -174,7 +235,7 @@ const command = new Command("check")
 
     console.log(chalk.gray(`Report saved to .vibeci/reports/latest.json\n`));
 
-    if (failed.length > 0) {
+    if (failed.length > 0 || flakySuites.length > 0) {
       process.exit(1);
     }
   });

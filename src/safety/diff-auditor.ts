@@ -3,6 +3,7 @@ import { simpleGit } from "simple-git";
 export interface SafetyAuditResult {
   passed: boolean;
   violations: string[];
+  warnings?: string[];
 }
 
 export interface SafetyAuditOptions {
@@ -25,6 +26,43 @@ const PROHIBITED_SUPPRESSIONS = [
   { pattern: /\b(it|test|describe)\.skip\s*\(/, label: "Skipped test (.skip)" },
   { pattern: /@pytest\.mark\.skip/, label: "Skipped pytest (@pytest.mark.skip)" },
 ];
+
+const FLAKE_RISK_PATTERNS = [
+  { pattern: /\bsetTimeout\s*\(/, label: "raw setTimeout() wait in test" },
+  { pattern: /\btime\.sleep\s*\(/, label: "blocking time.sleep() in test" },
+  { pattern: /\bMath\.random\s*\(/, label: "unseeded Math.random() in test" },
+  { pattern: /\bDate\.now\s*\(/, label: "unmocked Date.now() in test" },
+];
+
+function isTestFilePath(filePath: string): boolean {
+  return /\.(test|spec)\.(ts|tsx|js|jsx)$/i.test(filePath) ||
+    /(?:^|\/)test_[^/]+\.py$/i.test(filePath) ||
+    /_test\.(py|go)$/i.test(filePath);
+}
+
+export function detectFlakeRisksInDiff(rawDiff: string): string[] {
+  const warnings: string[] = [];
+  if (!rawDiff.trim()) return warnings;
+
+  let currentFile = "";
+  for (const line of rawDiff.split("\n")) {
+    const diffHeaderMatch = line.match(/^\+\+\+\s+[ab]?\/?(.*)$/);
+    if (diffHeaderMatch) {
+      currentFile = diffHeaderMatch[1].replace(/^"|"$/g, "").trim();
+      continue;
+    }
+
+    if (line.startsWith("+") && !line.startsWith("+++") && isTestFilePath(currentFile)) {
+      for (const rule of FLAKE_RISK_PATTERNS) {
+        if (rule.pattern.test(line)) {
+          warnings.push(`FLAKE RISK in ${currentFile}: Added ${rule.label} -> "${line.slice(1).trim()}"`);
+        }
+      }
+    }
+  }
+
+  return warnings;
+}
 
 export async function auditRepairDiff(
   repoRoot: string,
@@ -97,8 +135,11 @@ export async function auditRepairDiff(
     );
   }
 
+  const warnings = detectFlakeRisksInDiff(rawDiff);
+
   return {
     passed: violations.length === 0,
     violations,
+    warnings,
   };
 }
