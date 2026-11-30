@@ -21,6 +21,8 @@ const SAFE_COMMANDS = [
   "go vet",
   "npm test",
   "pnpm test",
+  "npm run lint",
+  "pnpm run lint",
   "npm run typecheck",
   "pnpm run typecheck",
 ];

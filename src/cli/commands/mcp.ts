@@ -10,7 +10,7 @@ const command = new Command("mcp")
     console.error(chalk.cyan("│           VIBECI — MCP Server                      │"));
     console.error(chalk.cyan("╰────────────────────────────────────────────────────╯"));
     console.error(chalk.yellow("Starting MCP server on stdio..."));
-    console.error(chalk.gray("Tools available: get_ci_twin, run_preflight, verify_repair"));
+    console.error(chalk.gray("Tools available: get_ci_twin, run_preflight, vibeci_preflight, verify_repair, vibeci_audit_diff"));
     console.error(chalk.gray("Connect your IDE agent (Cursor, Claude Code, Antigravity)"));
 
     await startMcpServer();

@@ -148,6 +148,13 @@ export async function planChecks(repoRoot: string, options: PlanCheckOptions = {
 
   if (options.globs && options.globs.length > 0) {
     changedFiles = filterFilesByGlobs(changedFiles, options.globs);
+    if (changedFiles.length === 0) {
+      return {
+        queue: [],
+        skipReasons: [`No changed files matched --filter globs: ${options.globs.join(", ")}`],
+        skippedGaps: [],
+      };
+    }
   }
 
   const categories = changedFiles.map((f) => categorizeFile(f));

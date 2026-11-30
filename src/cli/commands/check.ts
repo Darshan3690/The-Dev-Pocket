@@ -82,7 +82,36 @@ const command = new Command("check")
 
     for (const item of plan.queue) {
       spinner.text = `Running ${item.id}...`;
-      const result = await runCheck(item.id, item.command, opts.allowBuild);
+      let result: { id: string; command: string; exitCode: number; durationMs: number; stdout: string; stderr: string; redacted: boolean };
+      if (item.id === "static-casing") {
+        const start = Date.now();
+        try {
+          const { buildCITwin } = await import("../../core/ci-twin.js");
+          const twin = await buildCITwin(process.cwd());
+          const critical = twin.gaps.filter((g) => g.severity === "CRITICAL");
+          result = {
+            id: item.id,
+            command: item.command,
+            exitCode: critical.length > 0 ? 1 : 0,
+            durationMs: Date.now() - start,
+            stdout: `Readiness ${twin.readinessScore}/100`,
+            stderr: critical.map((g) => g.recommendation).join("\n"),
+            redacted: false,
+          };
+        } catch (err: any) {
+          result = {
+            id: item.id,
+            command: item.command,
+            exitCode: 1,
+            durationMs: Date.now() - start,
+            stdout: "",
+            stderr: err?.message ?? String(err),
+            redacted: false,
+          };
+        }
+      } else {
+        result = await runCheck(item.id, item.command, opts.allowBuild);
+      }
       results.push(result);
 
       const statusIcon = result.exitCode === 0 ? chalk.green("✓") : chalk.red("✗");
