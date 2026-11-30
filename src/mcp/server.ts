@@ -11,7 +11,7 @@ export function createMcpServer(): Server {
   const server = new Server(
     {
       name: "vibeci",
-      version: "0.1.2",
+      version: "0.1.3",
     },
     {
       capabilities: {

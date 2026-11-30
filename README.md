@@ -23,7 +23,7 @@
 `vibeci` is officially published on npm!
 
 - **Package URL:** [npmjs.com/package/vibeci](https://www.npmjs.com/package/vibeci)
-- **Version:** `0.1.2`
+- **Version:** `0.1.3`
 
 Any developer worldwide can run it immediately without installation:
 
