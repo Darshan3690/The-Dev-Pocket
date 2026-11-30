@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { simpleGit } from "simple-git";
+import fg from "fast-glob";
 import { parseGitHubWorkflows } from "./workflow-parser.js";
 import { detectCI } from "../runners/detect-ci.js";
 import { parseGitLabWorkflow } from "../runners/gitlab-ci.js";
@@ -19,23 +19,58 @@ function detectPackageManager(repoRoot: string): CITwin["local"]["packageManager
   return "unknown";
 }
 
+const CODE_EXT_RE = /\.(ts|tsx|js|jsx|mts|cts|mjs|cjs|d\.ts)$/;
+
 function checkExactCaseOnDisk(baseDir: string, importPath: string): { valid: boolean; actual?: string } {
   const normalized = importPath.replace(/\\/g, "/");
-  const targetFull = path.resolve(baseDir, normalized);
-  const dir = path.dirname(targetFull);
-  const baseName = path.basename(targetFull).replace(/\.(js|jsx|ts|tsx)$/, "");
+  const segments = normalized.split("/").filter((s) => s.length > 0);
+  if (segments.length === 0) return { valid: true };
 
-  if (!fs.existsSync(dir)) return { valid: true };
+  let currentDir = baseDir;
 
-  const entries = fs.readdirSync(dir);
-  for (const entry of entries) {
-    const entryWithoutExt = entry.replace(/\.(js|jsx|ts|tsx|d\.ts)$/, "");
-    if (entryWithoutExt.toLowerCase() === baseName.toLowerCase()) {
-      if (entryWithoutExt !== baseName && entry !== path.basename(targetFull)) {
-        return { valid: false, actual: entry };
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (seg === ".") continue;
+    if (seg === "..") {
+      currentDir = path.dirname(currentDir);
+      continue;
+    }
+
+    if (!fs.existsSync(currentDir)) return { valid: true };
+    let entries: string[];
+    try {
+      entries = fs.readdirSync(currentDir);
+    } catch {
+      return { valid: true };
+    }
+
+    const isLast = i === segments.length - 1;
+    if (!isLast) {
+      if (entries.includes(seg)) {
+        currentDir = path.join(currentDir, seg);
+        continue;
+      }
+      const ciMatch = entries.find((e) => e.toLowerCase() === seg.toLowerCase());
+      if (ciMatch && ciMatch !== seg) {
+        return { valid: false, actual: ciMatch };
+      }
+      currentDir = path.join(currentDir, seg);
+    } else {
+      const baseName = seg.replace(CODE_EXT_RE, "");
+      if (entries.includes(seg)) return { valid: true };
+
+      for (const entry of entries) {
+        const entryWithoutExt = entry.replace(CODE_EXT_RE, "");
+        if (entryWithoutExt.toLowerCase() === baseName.toLowerCase()) {
+          if (entryWithoutExt !== baseName && entry !== seg) {
+            return { valid: false, actual: entry };
+          }
+          return { valid: true };
+        }
       }
     }
   }
+
   return { valid: true };
 }
 
@@ -90,39 +125,36 @@ export async function buildCITwin(repoRoot: string): Promise<CITwin> {
     }
   }
 
-  const git = simpleGit(repoRoot);
-  const isRepo = await git.checkIsRepo();
-  if (isRepo) {
-    const status = await git.status();
-    const changedFiles = [...new Set([...status.modified, ...status.created, ...status.not_added])].filter(
-      (f) => /\.(ts|tsx|js|jsx)$/.test(f)
-    );
+  const sourceFiles = await fg("**/*.{ts,tsx,js,jsx,mts,cts,mjs,cjs}", {
+    cwd: repoRoot,
+    ignore: ["**/node_modules/**", "**/dist/**", "**/.git/**", "**/build/**", "**/coverage/**"],
+  });
 
-    const importRegex = /(?:import\s+.*?from\s+|require\()\s*['"](\.[^'"]+)['"]/g;
+  const importRegex = /(?:(?:import|export)\s+(?:[^;'"`]+?\s+from\s+)?|require\s*\(|import\s*\()\s*['"](\.[^'"]+)['"]/g;
 
-    for (const relFile of changedFiles) {
-      const absFile = path.join(repoRoot, relFile);
-      if (!fs.existsSync(absFile)) continue;
-      const lines = fs.readFileSync(absFile, "utf8").split("\n");
+  for (const relFile of sourceFiles) {
+    const absFile = path.join(repoRoot, relFile);
+    if (!fs.existsSync(absFile)) continue;
+    const content = fs.readFileSync(absFile, "utf8");
 
-      lines.forEach((lineText, idx) => {
-        for (const match of lineText.matchAll(importRegex)) {
-          const imp = match[1];
-          if (!imp) continue;
-          const check = checkExactCaseOnDisk(path.dirname(absFile), imp);
-          if (!check.valid) {
-            gaps.push({
-              id: `GAP-CASE-${relFile}-${idx + 1}`,
-              category: "CASE_SENSITIVITY_TRAP",
-              severity: "CRITICAL",
-              localValue: imp,
-              ciValue: check.actual ?? "Unknown exact casing",
-              recommendation: `Fix import case in ${relFile}:${idx + 1} to match disk filename: '${check.actual}'`,
-            });
-            score -= 25;
-          }
-        }
-      });
+    for (const match of content.matchAll(importRegex)) {
+      const imp = match[1];
+      if (!imp) continue;
+      const check = checkExactCaseOnDisk(path.dirname(absFile), imp);
+      if (!check.valid) {
+        const lineNum = content.slice(0, match.index ?? 0).split("\n").length;
+        gaps.push({
+          id: `GAP-CASE-${relFile}-${lineNum}`,
+          category: "CASE_SENSITIVITY_TRAP",
+          severity: "CRITICAL",
+          file: relFile,
+          line: lineNum,
+          localValue: imp,
+          ciValue: check.actual ?? "Unknown exact casing",
+          recommendation: `Fix import case in ${relFile}:${lineNum} to match disk filename: '${check.actual}'`,
+        });
+        score -= 25;
+      }
     }
   }
 
